@@ -1,0 +1,24 @@
+# Core dependencies
+numpy>=1.21.0
+pandas>=1.3.0
+scikit-learn>=1.0.0
+
+# Optional for full Kipoi support
+kipoi>=0.6.0
+kipoi_interpret>=0.1.0
+
+# Optional deep learning backends
+tensorflow>=2.6.0
+torch>=1.9.0
+
+# Optional visualization
+matplotlib>=3.3.0
+seaborn>=0.11.0
+
+# Utilities
+tqdm>=4.62.0
+pyyaml>=5.4.0
+
+# Data formats
+h5py>=3.1.0
+openpyxl>=3.0.0
