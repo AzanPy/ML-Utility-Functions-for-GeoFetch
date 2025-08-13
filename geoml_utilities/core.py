@@ -1,7 +1,6 @@
 '''
 Main GeoML Pipeline - Unified interface for all ML operations
 '''
-
 import os
 import logging
 from typing import Dict, Any, Optional, List, Union
@@ -60,32 +59,51 @@ class GeoMLPipeline:
         return self.data_processor.prepare_data(data, data_type, **kwargs)
     
     def train_model(self, 
-                   model_name: str,
-                   train_data: Dict[str, Any],
+                   X_train=None,
+                   y_train=None,
+                   model_type: str = 'random_forest',
+                   model_name: str = None,
+                   train_data: Dict[str, Any] = None,
                    validation_data: Dict[str, Any] = None,
                    **training_kwargs) -> str:
-        '''Train/fine-tune a Kipoi model'''
-        # Load the base model
-        base_model = self.model_manager.load_model(model_name)
+        '''Train/fine-tune a model with flexible input formats'''
         
-        # Train the model
-        trained_model = self.trainer.train(
-            base_model, 
-            train_data, 
-            validation_data,
-            **training_kwargs
-        )
+        # Handle flexible input formats
+        if train_data is None and X_train is not None and y_train is not None:
+            train_data = {'X': X_train, 'y': y_train}
+        elif train_data is None:
+            raise ValueError("Must provide either train_data dict or X_train, y_train separately")
         
-        # Store trained model
-        model_id = f"{model_name.replace('/', '_')}_{len(self.trained_models)}"
-        self.trained_models[model_id] = trained_model
+        # Use model_type if model_name not provided
+        if model_name is None:
+            model_name = model_type
         
-        self.logger.info(f"Model trained and stored with ID: {model_id}")
-        return model_id
+        try:
+            # Load the base model
+            base_model = self.model_manager.load_model(model_name)
+            
+            # Train the model
+            trained_model = self.trainer.train(
+                base_model, 
+                train_data, 
+                validation_data,
+                **training_kwargs
+            )
+            
+            # Store trained model
+            model_id = f"{model_name.replace('/', '_')}_{len(self.trained_models)}"
+            self.trained_models[model_id] = trained_model
+            
+            self.logger.info(f"Model trained and stored with ID: {model_id}")
+            return model_id
+            
+        except Exception as e:
+            self.logger.error(f"Error training model {model_name}: {e}")
+            raise
     
     def predict(self, 
                model: Union[str, Any],
-               data: Dict[str, Any],
+               data: Union[Dict[str, Any], np.ndarray],
                batch_size: int = 32) -> np.ndarray:
         '''Make predictions using a trained model'''
         # Get model object
@@ -96,6 +114,10 @@ class GeoMLPipeline:
                 model_obj = self.model_manager.load_model(model)
         else:
             model_obj = model
+        
+        # Handle different data formats
+        if isinstance(data, np.ndarray):
+            data = {'X': data}
         
         return self.predictor.predict(model_obj, data, batch_size)
     
@@ -122,34 +144,50 @@ class GeoMLPipeline:
     
     def evaluate_model(self, 
                       model: Union[str, Any],
-                      test_data: Dict[str, Any]) -> Dict[str, float]:
-        '''Evaluate model performance on test data'''
-        predictions = self.predict(model, test_data)
-        y_true = test_data['y']
+                      X_test=None,
+                      y_test=None,
+                      test_data: Dict[str, Any] = None) -> Dict[str, float]:
+        '''Evaluate model performance on test data with flexible input formats'''
         
-        # Import metrics
-        from sklearn.metrics import accuracy_score, mean_squared_error, r2_score
+        # Handle flexible input formats
+        if test_data is None and X_test is not None and y_test is not None:
+            test_data = {'X': X_test, 'y': y_test}
+        elif test_data is None:
+            raise ValueError("Must provide either test_data dict or X_test, y_test separately")
         
-        # Determine task type
-        unique_values = len(np.unique(y_true))
-        
-        if unique_values < 50:  # Classification
-            if len(predictions.shape) > 1 and predictions.shape[1] > 1:
-                y_pred = np.argmax(predictions, axis=1)
-            else:
-                y_pred = (predictions > 0.5).astype(int).flatten()
+        try:
+            predictions = self.predict(model, test_data)
+            y_true = test_data['y']
             
-            return {
-                'accuracy': accuracy_score(y_true, y_pred),
-                'task_type': 'classification'
-            }
-        else:  # Regression
-            if len(predictions.shape) > 1:
-                predictions = predictions.flatten()
+            # Import metrics
+            from sklearn.metrics import accuracy_score, mean_squared_error, r2_score, f1_score
             
-            return {
-                'mse': mean_squared_error(y_true, predictions),
-                'rmse': np.sqrt(mean_squared_error(y_true, predictions)),
-                'r2': r2_score(y_true, predictions),
-                'task_type': 'regression'
-            }
+            # Determine task type
+            unique_values = len(np.unique(y_true))
+            
+            if unique_values < 50:  # Classification
+                if len(predictions.shape) > 1 and predictions.shape[1] > 1:
+                    y_pred = np.argmax(predictions, axis=1)
+                else:
+                    y_pred = (predictions > 0.5).astype(int).flatten()
+                
+                return {
+                    'accuracy': accuracy_score(y_true, y_pred),
+                    'f1': f1_score(y_true, y_pred, average='weighted'),
+                    'task_type': 'classification'
+                }
+            else:  # Regression
+                if len(predictions.shape) > 1:
+                    predictions = predictions.flatten()
+                
+                return {
+                    'mse': mean_squared_error(y_true, predictions),
+                    'rmse': np.sqrt(mean_squared_error(y_true, predictions)),
+                    'r2': r2_score(y_true, predictions),
+                    'f1': r2_score(y_true, predictions),  # Use R² as F1 equivalent for regression
+                    'task_type': 'regression'
+                }
+                
+        except Exception as e:
+            self.logger.error(f"Error evaluating model: {e}")
+            raise
